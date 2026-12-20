@@ -3,6 +3,7 @@ package com.yalla.carromautoaim
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import kotlin.math.PI
 import kotlin.math.sqrt
 
 data class AimCircle(
@@ -29,7 +30,7 @@ object VisionEngine {
     )
 
     fun detect(source: Bitmap): VisionResult {
-        val maxWidth = 480
+        val maxWidth = 640
         val scale = minOf(
             1f,
             maxWidth.toFloat() / source.width
@@ -46,14 +47,40 @@ object VisionEngine {
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
 
         val visited = BooleanArray(pixels.size)
+        val queue = IntArray(pixels.size)
         val blobs = mutableListOf<Blob>()
 
-        val queue = IntArray(pixels.size)
+        val hsv = FloatArray(3)
+
+        fun classify(pixel: Int): String? {
+            Color.colorToHSV(pixel, hsv)
+
+            val h = hsv[0]
+            val s = hsv[1]
+            val v = hsv[2]
+
+            if (h in 70f..170f &&
+                s > 0.38f &&
+                v > 0.30f
+            ) return "STRIKER"
+
+            if ((h < 15f || h > 345f) &&
+                s > 0.40f &&
+                v > 0.30f
+            ) return "QUEEN"
+
+            if (v < 0.22f) return "BLACK"
+
+            if (v > 0.75f && s < 0.22f) return "WHITE"
+
+            return null
+        }
 
         for (start in pixels.indices) {
             if (visited[start]) continue
 
             val type = classify(pixels[start])
+
             if (type == null) {
                 visited[start] = true
                 continue
@@ -71,6 +98,7 @@ object VisionEngine {
 
             while (head < tail) {
                 val index = queue[head++]
+
                 val x = index % width
                 val y = index / width
 
@@ -78,30 +106,47 @@ object VisionEngine {
                 sumY += y
                 area++
 
-                val neighbors = intArrayOf(
-                    if (x > 0) index - 1 else -1,
-                    if (x < width - 1) index + 1 else -1,
-                    if (y > 0) index - width else -1,
-                    if (y < height - 1) index + width else -1
-                )
+                if (x > 0) {
+                    val n = index - 1
+                    if (!visited[n] && classify(pixels[n]) == type) {
+                        visited[n] = true
+                        queue[tail++] = n
+                    }
+                }
 
-                for (next in neighbors) {
-                    if (next < 0 || visited[next]) continue
+                if (x < width - 1) {
+                    val n = index + 1
+                    if (!visited[n] && classify(pixels[n]) == type) {
+                        visited[n] = true
+                        queue[tail++] = n
+                    }
+                }
 
-                    if (classify(pixels[next]) == type) {
-                        visited[next] = true
-                        queue[tail++] = next
+                if (y > 0) {
+                    val n = index - width
+                    if (!visited[n] && classify(pixels[n]) == type) {
+                        visited[n] = true
+                        queue[tail++] = n
+                    }
+                }
+
+                if (y < height - 1) {
+                    val n = index + width
+                    if (!visited[n] && classify(pixels[n]) == type) {
+                        visited[n] = true
+                        queue[tail++] = n
                     }
                 }
             }
 
-            if (area !in 12..1800) continue
+            if (area < 20) continue
 
             val cx = sumX.toFloat() / area
             val cy = sumY.toFloat() / area
-            val radius = sqrt(area / Math.PI).toFloat()
 
-            if (radius < 2.5f || radius > 25f) continue
+            val radius = sqrt(area / PI).toFloat()
+
+            if (radius < 3f || radius > 45f) continue
 
             blobs.add(
                 Blob(cx, cy, radius, type, area)
@@ -110,7 +155,7 @@ object VisionEngine {
 
         bitmap.recycle()
 
-        val green = blobs
+        val striker = blobs
             .filter { it.type == "STRIKER" }
             .maxByOrNull { it.area }
 
@@ -132,12 +177,12 @@ object VisionEngine {
             }
 
         return VisionResult(
-            striker = green?.let {
+            striker = striker?.let {
                 AimCircle(
                     it.x / scale,
                     it.y / scale,
                     it.radius / scale,
-                    it.type
+                    "STRIKER"
                 )
             },
             coins = coins,
@@ -146,42 +191,9 @@ object VisionEngine {
                     it.x / scale,
                     it.y / scale,
                     it.radius / scale,
-                    it.type
+                    "QUEEN"
                 )
             }
         )
-    }
-
-    private fun classify(pixel: Int): String? {
-        val hsv = FloatArray(3)
-        Color.colorToHSV(pixel, hsv)
-
-        val hue = hsv[0]
-        val saturation = hsv[1]
-        val value = hsv[2]
-
-        if (hue in 75f..165f &&
-            saturation > 0.35f &&
-            value > 0.25f
-        ) {
-            return "STRIKER"
-        }
-
-        if ((hue < 12f || hue > 345f) &&
-            saturation > 0.45f &&
-            value > 0.35f
-        ) {
-            return "QUEEN"
-        }
-
-        if (value < 0.20f) {
-            return "BLACK"
-        }
-
-        if (value > 0.78f && saturation < 0.18f) {
-            return "WHITE"
-        }
-
-        return null
     }
 }
