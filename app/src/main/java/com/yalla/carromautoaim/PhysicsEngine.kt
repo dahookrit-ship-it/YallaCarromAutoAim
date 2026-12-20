@@ -1,7 +1,10 @@
 
 package com.yalla.carromautoaim
 
+import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 
 data class AimSegment(
     val startX: Float,
@@ -13,16 +16,22 @@ data class AimSegment(
 
 object PhysicsEngine {
 
+    private const val MIN_DISTANCE = 12f
+    private const val MAX_BOUNCES = 1
+
     fun calculate(result: VisionResult): List<AimSegment> {
+
         val striker = result.striker ?: return emptyList()
 
-        if (result.coins.isEmpty()) return emptyList()
+        val targets = result.coins.filter {
+            distance(striker.x, striker.y, it.x, it.y) >
+                striker.radius + it.radius + MIN_DISTANCE
+        }
 
-        val target = result.coins.minByOrNull { coin ->
-            distance(
-                striker.x, striker.y,
-                coin.x, coin.y
-            )
+        if (targets.isEmpty()) return emptyList()
+
+        val target = targets.minByOrNull {
+            distance(striker.x, striker.y, it.x, it.y)
         } ?: return emptyList()
 
         val dx = target.x - striker.x
@@ -31,24 +40,30 @@ object PhysicsEngine {
 
         if (length < 1f) return emptyList()
 
-        val unitX = dx / length
-        val unitY = dy / length
+        val ux = dx / length
+        val uy = dy / length
 
-        val startX = striker.x + unitX * striker.radius
-        val startY = striker.y + unitY * striker.radius
+        val startX = striker.x + ux * striker.radius
+        val startY = striker.y + uy * striker.radius
 
-        val endX = target.x - unitX * target.radius
-        val endY = target.y - unitY * target.radius
+        val endX = target.x - ux * target.radius
+        val endY = target.y - uy * target.radius
 
-        return listOf(
-            AimSegment(
-                startX,
-                startY,
-                endX,
-                endY,
-                "DIRECT"
+        val segments = mutableListOf<AimSegment>()
+
+        if (distance(startX, startY, endX, endY) > 8f) {
+            segments.add(
+                AimSegment(
+                    startX,
+                    startY,
+                    endX,
+                    endY,
+                    "DIRECT"
+                )
             )
-        )
+        }
+
+        return segments
     }
 
     private fun distance(
